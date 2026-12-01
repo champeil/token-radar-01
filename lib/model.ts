@@ -144,6 +144,23 @@ export interface FarmStep {
   time: string;
 }
 
+/** Per-chain gas quote: a display label and a low/high range for totals. */
+export interface GasQuote {
+  label: string;
+  low: number;
+  high: number;
+}
+
+/** Totals for one farm plan, computed from the plan's own steps. */
+export interface FarmTotals {
+  principal_usd: number;
+  gas_low_usd: number;
+  gas_high_usd: number;
+  hold_days: number;
+  active_minutes: number;
+  visits: number;
+}
+
 /** One row of the ranked board, and of board.json. */
 export interface BoardRow {
   rank: number;
@@ -177,6 +194,7 @@ export interface BoardRow {
     factors: [number, number, number];
   };
   farm_steps: string[];
+  farm_totals: FarmTotals;
 }
 
 /** A live-token protocol: the market's own numbers, never a model's. */
@@ -382,34 +400,38 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
   const watchlist = new Set(snapshot.watchlist);
   const scored = boardMembers(snapshot, model, tableByCategory, global);
   scored.sort((a, b) => b.scored.implied - a.scored.implied || a.p.slug.localeCompare(b.p.slug));
-  return scored.map(({ p, scored: s }, i) => ({
-    rank: i + 1,
-    slug: p.slug,
-    name: p.name,
-    category: p.category,
-    chains: p.chains,
-    tvl_usd: p.tvl_usd,
-    change_7d: p.change_7d,
-    mcap_usd: p.mcap_usd,
-    listed_at: p.listed_at,
-    gecko_id: p.gecko_id,
-    symbol: p.symbol,
-    token_status: 'pre-token',
-    on_watchlist: watchlist.has(p.slug),
-    age_days: s.age,
-    implied_value_usd: s.implied,
-    model: {
-      base_multiple: s.baseMultiple,
-      multiple_source: s.source,
-      comparables: s.comparables,
-      growth_pct: round4(s.growthPct),
-      growth_multiplier: round4(s.growthMult),
-      maturity_multiplier: round4(s.maturityMult),
+  return scored.map(({ p, scored: s }, i) => {
+    const plan = farmPlan(p, s.age, s.implied);
+    return {
+      rank: i + 1,
+      slug: p.slug,
+      name: p.name,
+      category: p.category,
+      chains: p.chains,
+      tvl_usd: p.tvl_usd,
+      change_7d: p.change_7d,
+      mcap_usd: p.mcap_usd,
+      listed_at: p.listed_at,
+      gecko_id: p.gecko_id,
+      symbol: p.symbol,
+      token_status: 'pre-token',
+      on_watchlist: watchlist.has(p.slug),
       age_days: s.age,
-      factors: [s.multiple, s.growthMult, s.maturityMult],
-    },
-    farm_steps: farmSteps(p, s.age, s.implied).map(stepText),
-  }));
+      implied_value_usd: s.implied,
+      model: {
+        base_multiple: s.baseMultiple,
+        multiple_source: s.source,
+        comparables: s.comparables,
+        growth_pct: round4(s.growthPct),
+        growth_multiplier: round4(s.growthMult),
+        maturity_multiplier: round4(s.maturityMult),
+        age_days: s.age,
+        factors: [s.multiple, s.growthMult, s.maturityMult],
+      },
+      farm_steps: plan.steps.map(stepText),
+      farm_totals: plan.totals,
+    };
+  });
 }
 
 /** A step as one gate-shaped string: the action, then its cost and its time (20 to 600 characters). */
@@ -423,6 +445,36 @@ export function stepText(step: FarmStep): string {
 /** A protocol's primary chain, and the second when it names one. */
 function chainsOf(p: SnapshotProtocol): { first: string; second: string | null } {
   return { first: p.chains[0] ?? 'its main chain', second: p.chains.length > 1 ? p.chains[1]! : null };
+}
+
+// Chains whose own fee market keeps a single transaction well under $0.50: the major L2 rollups plus
+// the low-fee L1s (BSC, Avalanche, Celo, ...) that price in the same band. Anything not listed here and
+// not Ethereum, Solana or Bitcoin falls to the cautious $0.10-2 default in gasFor().
+const L2_CHAINS = new Set([
+  'Base', 'Arbitrum', 'Optimism', 'Polygon', 'Unichain', 'Ink', 'Blast', 'Linea', 'Scroll', 'zkSync Era',
+  'Mantle', 'Mode', 'Manta', 'Zora', 'Taiko', 'Katana', 'BOB', 'Sonic', 'Celo', 'Gnosis', 'Avalanche',
+  'BSC', 'Fantom', 'Cronos',
+]);
+
+/** Per-chain gas: the range a transaction costs on that chain, from the chain's own fee market. */
+export function gasFor(chain: string): GasQuote {
+  if (chain === 'Ethereum') return { label: '$3-15 of gas on Ethereum', low: 3, high: 15 };
+  if (chain === 'Solana') return { label: 'under $0.10 of gas on Solana', low: 0.01, high: 0.1 };
+  if (chain === 'Bitcoin') return { label: '$1-5 of gas on Bitcoin', low: 1, high: 5 };
+  if (L2_CHAINS.has(chain)) return { label: `under $0.50 of gas on ${chain}`, low: 0.01, high: 0.5 };
+  return { label: `about $0.10-2 of gas on ${chain}`, low: 0.1, high: 2 };
+}
+
+function gasText(chain: string): string {
+  return gasFor(chain).label;
+}
+
+function gasVisitText(chain: string): string {
+  const g = gasFor(chain);
+  if (chain === 'Ethereum') return 'about $3-15 of gas per visit on Ethereum';
+  if (chain === 'Solana') return 'under $0.10 of gas per visit on Solana';
+  if (L2_CHAINS.has(chain)) return `under $0.50 of gas per visit on ${chain}`;
+  return `about $${g.low.toFixed(2)}-${g.high} of gas per visit on ${chain}`;
 }
 
 /**
@@ -469,6 +521,28 @@ function coreAction(p: SnapshotProtocol, capital: number, chain: string): string
   return `Deposit $${capital} of USDC into ${n} on ${chain} and keep the position open past the first week`;
 }
 
+/** A small recurring action the category naturally supports, used in the revisit step. */
+function revisitAction(p: SnapshotProtocol): string {
+  const c = (p.category ?? '').toLowerCase();
+  const n = p.name;
+  if (c.includes('curator') || c.includes('allocator')) return `rebalance $10 between two ${n} vaults or add $10 to the vault you already hold`;
+  if (c.includes('lend') || c.includes('cdp') || c.includes('collateral')) return `repay and re-borrow $10, or supply $10 more, so ${n} records a fresh lending action`;
+  if (c.includes('dex') || c.includes('liquidity') || c.includes('leveraged farm') || c === 'farm') return `swap $10 through ${n}'s deepest pool or add $10 to the liquidity you already provided`;
+  if (c.includes('bridge')) return `move $10 across ${n} on a route you have already used, so the bridge sees repeat flow`;
+  if (c.includes('staking') || c.includes('restak')) return `stake $10 more through ${n} or claim and restake the receipt, keeping the position active`;
+  if (c.includes('perpetual') || c.includes('derivative') || c.includes('synthetic')) return `deposit $10 more margin or close and reopen a small position on ${n} with collateral above 3x`;
+  if (c.includes('prediction')) return `place one small $10 position in another ${n} market you can read, then hold it to settlement`;
+  if (c.includes('stable')) return `mint or redeem $10 through ${n}, so the stable-asset flow shows up on its books`;
+  if (c.includes('rwa')) return `buy $10 more of the yield asset ${n} issues, or hold and record the distribution it pays`;
+  if (c.includes('insurance')) return `renew or adjust $10 of cover on ${n} for a position you already hold`;
+  if (c.includes('index')) return `mint or redeem $10 of ${n}'s index so the basket records another on-chain action`;
+  if (c.includes('basis')) return `add $10 to ${n}'s basis position or roll it through another funding cycle`;
+  if (c.includes('chain')) return `make one small $10 app transaction on ${n} so the chain records ongoing usage, not just a bridge-in`;
+  if (c.includes('payment')) return `route another $10 payment through ${n} and keep the receipt with the rest of the log`;
+  if (c.includes('launchpad')) return `review one live ${n} launch and record its terms in your log; commit $10 only if you have read the page`;
+  return `make one small $10 deposit, withdrawal or swap on ${n} so the protocol records a fresh action`;
+}
+
 /** Chain- and size-aware second action: a second chain when the protocol names one, else a second position. */
 function secondAction(p: SnapshotProtocol, capital: number, chain: string, second: string | null): string {
   if (second !== null) {
@@ -503,38 +577,78 @@ function sizingStep(p: SnapshotProtocol, capital: number, implied: number): Farm
   };
 }
 
+function roundUsd(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+function gasRangeSum(chains: string[]): { low: number; high: number } {
+  return chains.reduce(
+    (acc, c) => {
+      const g = gasFor(c);
+      return { low: acc.low + g.low, high: acc.high + g.high };
+    },
+    { low: 0, high: 0 },
+  );
+}
+
+/**
+ * Totals computed from the plan's own steps: principal (the first position plus the second), the summed
+ * per-chain gas range (setup, core, second and every revisit), the hold, the visit count and the active
+ * minutes (10 setup + 20 core + 15 sizing + 15 second + 10 per revisit + 15 for the log).
+ */
+export function farmTotals(p: SnapshotProtocol, age: number | null): FarmTotals {
+  const { first, second } = chainsOf(p);
+  const capital = capitalFor(p);
+  const half = Math.max(10, Math.round(capital / 2));
+  const hold = holdDaysFor(age);
+  const weekly = age !== null && age < 180 ? 14 : 7;
+  const visits = Math.max(1, Math.floor(hold / weekly));
+  const setupGas = gasRangeSum([first]);
+  const coreGas = gasRangeSum([first]);
+  const secondGas = gasRangeSum([second ?? first]);
+  const visitGas = gasRangeSum([first]);
+  return {
+    principal_usd: capital + half,
+    gas_low_usd: roundUsd(setupGas.low + coreGas.low + secondGas.low + visitGas.low * visits),
+    gas_high_usd: roundUsd(setupGas.high + coreGas.high + secondGas.high + visitGas.high * visits),
+    hold_days: hold,
+    active_minutes: 10 + 20 + 15 + 15 + visits * 10 + 15,
+    visits,
+  };
+}
+
 /**
  * A protocol's farm plan: seven steps, each an action with a cost and a time, derived from its own record
  * (category, chains, TVL tier, age, implied value) and never from a hand-written list of names. No step
  * promises a points program or a drop: it says what to do on chain, and to claim only from the protocol's
  * own links.
  */
-export function farmSteps(p: SnapshotProtocol, age: number | null, implied: number): FarmStep[] {
+export function farmPlan(p: SnapshotProtocol, age: number | null, implied: number): { steps: FarmStep[]; totals: FarmTotals } {
   const { first, second } = chainsOf(p);
   const capital = capitalFor(p);
   const hold = holdDaysFor(age);
   const weekly = age !== null && age < 180 ? 14 : 7;
   const half = Math.max(10, Math.round(capital / 2));
-  return [
+  const steps: FarmStep[] = [
     {
       text: `Make a fresh wallet for this position on ${first} and fund it with only the $${capital} you plan to use plus gas; keep the seed phrase offline and never reuse a wallet that holds other assets`,
-      cost: 'under $5 of gas for the first transaction',
+      cost: gasText(first),
       time: '10 minutes',
     },
     {
       text: `${coreAction(p, capital, first)}, then record the transaction hash, the date and the amount in a note before you do anything else`,
-      cost: `$${capital} of capital and about $${capital >= 125 ? 10 : 4} of gas`,
+      cost: `$${capital} of capital and ${gasText(first)}`,
       time: '20 minutes to set up',
     },
     sizingStep(p, capital, implied),
     {
       text: `${secondAction(p, capital, first, second)}; a protocol's TVL is counted per chain, so activity on both sides is what its own record actually shows`,
-      cost: `$${half} more of capital and about $3 of gas`,
+      cost: `$${half} more of capital and ${gasText(second ?? first)}`,
       time: '15 minutes',
     },
     {
-      text: `Return every ${weekly} days for one small qualifying action on ${p.name} itself, a deposit, a withdrawal, a borrow, a swap or a governance vote, rather than a burst in one week`,
-      cost: `about $2 to $4 of gas per visit`,
+      text: `Return every ${weekly} days for one small qualifying action on ${p.name} itself: ${revisitAction(p)}, rather than a burst in one week`,
+      cost: gasVisitText(first),
       time: `${weekly === 14 ? '10 minutes twice a month' : '10 minutes a week'}`,
     },
     {
@@ -548,6 +662,12 @@ export function farmSteps(p: SnapshotProtocol, age: number | null, implied: numb
       time: '10 minutes to write, 5 minutes a week to update',
     },
   ];
+  return { steps, totals: farmTotals(p, age) };
+}
+
+/** Backward-compatible wrapper: the seven farm steps as FarmStep objects. */
+export function farmSteps(p: SnapshotProtocol, age: number | null, implied: number): FarmStep[] {
+  return farmPlan(p, age, implied).steps;
 }
 
 /** The live view: the largest live-token protocols at the market's own market cap, CEX excluded. */
