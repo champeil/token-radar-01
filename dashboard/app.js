@@ -370,20 +370,32 @@ li.append(div);
 ol.append(li);
 });
 fs.append(ol);
+var ft=r.farm_totals;
+if(ft){
+var gasTxt='$'+ft.gas_low_usd.toFixed(2)+'-'+ft.gas_high_usd.toFixed(2);
+fs.append(mk('p','plan-totals','Plan totals: $'+ft.principal_usd+' principal · '+gasTxt+' gas (priced per chain) · '+ft.hold_days+' days hold · '+ft.active_minutes+' minutes active across '+ft.visits+(ft.visits===1?' revisit action':' revisit actions')+'. Totals computed from the plan steps.'));
+}
 var cs=section(dbody,'Comparables behind this multiple');
-cs.append(mk('p','sub',cat===undefined
+var cIntro=cat===undefined
 ?'This category carries no live-token protocol, so the global median across '+D.global_comparables+' live protocols is used: '+mult(D.global_multiple)+'.'
 :cat.source==='category'
 ?'The median of '+cat.comparables+' live-token '+cat.category+' protocols is '+mult(cat.multiple)+'. The names nearest that median; their median mcap/TVL prices this protocol’s TVL.'
-:cat.category+' carries only '+cat.comparables+' live-token protocol'+(cat.comparables===1?'':'s')+', under the '+D.model.min_comparables+' needed, so the global median '+mult(D.global_multiple)+' across '+D.global_comparables+' live protocols is used. The category’s own live names:'));
+:cat.category+' carries only '+cat.comparables+' live-token protocol'+(cat.comparables===1?'':'s')+', under the '+D.model.min_comparables+' needed, so the global median '+mult(D.global_multiple)+' across '+D.global_comparables+' live protocols is used. The category’s own live names:';
+cs.append(mk('p','sub',cIntro));
 if(cat!==undefined&&cat.examples.length>0){
 var list=mk('div','clist');
 cat.examples.forEach((e)=>{
 var d=mk('div');
-d.append(mk('span',null,e.name+' '+money(e.tvl_usd)+' TVL'),mk('span',null,money(e.mcap_usd)+' · '+mult(e.multiple)));
+d.append(mk('span',null,e.name+' '+money(e.tvl_usd)+' TVL'),mk('span',null,money(e.mcap_usd)+' mcap · '+mult(e.multiple)+' mcap/TVL'));
 list.append(d);
 });
 cs.append(list);
+var mids=cat.examples.map((e)=>{return e.multiple;}).sort((a,b)=>{return a-b;});
+var mid=mids.length%2?mids[(mids.length-1)/2]:(mids[mids.length/2-1]+mids[mids.length/2])/2;
+var vals=mids.map((x)=>{return mult(x);}).join(', ');
+cs.append(mk('p','sub',cat.source==='category'
+?'These are the actual live comparables used for this category’s median (from the snapshot). Their mcap/TVL values are '+vals+', median '+mult(mid)+'.'
+:'These are this category’s own live names, listed for reference: their mcap/TVL values are '+vals+', median '+mult(mid)+'. They are not the figure that prices this row; the global median '+mult(D.global_multiple)+' across '+D.global_comparables+' live protocols does, because the category has fewer than '+D.model.min_comparables+' live comparables.'));
 }
 var sf=section(dbody,'Snapshot record');
 kv(sf,[
