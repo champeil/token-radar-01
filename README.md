@@ -1,5 +1,7 @@
 # Token Radar
 
+![Token Radar](docs/intro.png)
+
 [![token-radar-01](https://make.fun/badge/token-radar-01.svg)](https://make.fun/bounty/token-radar-01?ref=6w8nnt9d)
 [![rank](https://make.fun/badge/token-radar-01/champeil/token-radar-01/rank.svg)](https://make.fun/bounty/token-radar-01?ref=6w8nnt9d)
 [![reward](https://make.fun/badge/token-radar-01/champeil/token-radar-01/reward.svg)](https://make.fun/bounty/token-radar-01?ref=6w8nnt9d)
